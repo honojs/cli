@@ -9,6 +9,24 @@ import { optimizeCommand } from './index'
 const program = new Command()
 optimizeCommand(program)
 
+describe('request body API removal option parsing', () => {
+  it.each([
+    { args: [], mode: 'auto' },
+    { args: ['--request-body-api-removal'], mode: 'auto' },
+    { args: ['--request-body-api-removal', 'force'], mode: 'force' },
+    { args: ['--request-body-api-removal', 'disable'], mode: 'disable' },
+    { args: ['--no-request-body-api-removal'], mode: false },
+  ])('parses $args as $mode', async ({ args, mode }) => {
+    const cli = new Command().exitOverride()
+    optimizeCommand(cli)
+    const optimize = cli.commands[0]
+    optimize.action(() => undefined)
+
+    await cli.parseAsync(['optimize', ...args], { from: 'user' })
+    expect(optimize.opts<{ requestBodyApiRemoval: unknown }>().requestBodyApiRemoval).toBe(mode)
+  })
+})
+
 const writePackageJSON = (dir: string, honoVersion: string = 'latest') => {
   writeFileSync(
     join(dir, 'package.json'),

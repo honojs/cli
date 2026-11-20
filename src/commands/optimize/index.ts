@@ -1,4 +1,5 @@
 import type { Command } from 'commander'
+import { Option } from 'commander'
 import * as esbuild from 'esbuild'
 import type { Hono } from 'hono'
 import { buildInitParams, serializeInitParams } from 'hono/router/reg-exp-router'
@@ -30,11 +31,13 @@ export function optimizeCommand(program: Command) {
     .argument('[entry]', 'entry file')
     .option('-o, --outfile [outfile]', 'output file', 'dist/index.js')
     .option('-m, --minify', 'minify output file')
-    .option(
-      '--request-body-api-removal [mode]',
-      'request body API removal mode (auto | force | disable, default: auto)',
-      'auto'
+    .addOption(
+      new Option('--request-body-api-removal [mode]', 'request body API removal mode')
+        .choices(['auto', 'force', 'disable'])
+        .default('auto')
+        .preset('auto')
     )
+    .option('--no-request-body-api-removal', 'keep request body APIs (same as disable)')
     .option('--no-hono-api-removal', 'do not remove Hono APIs even if they are not used')
     .option(
       '--no-context-response-api-removal',
@@ -48,7 +51,7 @@ export function optimizeCommand(program: Command) {
           outfile: string
           minify?: boolean
           target: string
-          requestBodyApiRemoval: 'auto' | 'force' | 'disable' | boolean
+          requestBodyApiRemoval: 'auto' | 'force' | 'disable' | false
           honoApiRemoval: boolean
           contextResponseApiRemoval: boolean
         }

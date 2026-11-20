@@ -276,7 +276,8 @@ hono optimize [entry] [options]
 - `-o, --outfile <outfile>` - Output file
 - `-m, --minify` - minify output file
 - `-t, --target [target]` - environment target
-- `--no-request-body-api-removal` - Disable request body API removal optimization
+- `--request-body-api-removal [mode]` - Choose `auto` (default), `force`, or `disable`. Use `force` only when the app can run without request body APIs.
+- `--no-request-body-api-removal` - Keep request body APIs, equivalent to `--request-body-api-removal disable`
 - `--no-context-response-api-removal` - Disable response utility API removal from Context object
 - `--no-hono-api-removal` - Disable Hono API removal optimization
 
