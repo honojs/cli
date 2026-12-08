@@ -248,14 +248,14 @@ Working on this Hono app? Run `hono --help` first and follow it.
 [Void](https://void.cloud) is a framework built on Hono. A Void project has no entry file, and its code does not import `hono`, but Hono CLI works there as it is. It reads the app through Vite, with no flag and no file argument:
 
 ```bash
-npm install -D @hono/cli
+npx @hono/cli agent-init
 npx hono routes --exclude /__void # hide the internal routes of Void
 npx hono request /
 ```
 
+- `agent-init` adds `@hono/cli` to the project. It finds Void in `package.json` and writes how to check a Void app into `AGENTS.md`.
 - `request`, `batch`, `snapshot`, `diff` and `browse` work in the same way.
 - A page returns HTML. Send the header `x-voidpages: true` to get the page data as JSON.
-- `hono agent-init` finds Void in `package.json` and writes the lines for it into `AGENTS.md`.
 - The `hono-void` skill in [honojs/skills](https://github.com/honojs/skills) teaches an agent how to check a Void app.
 
 ## Authors
