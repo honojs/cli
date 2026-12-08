@@ -1,11 +1,14 @@
+import { Readable } from 'node:stream'
 import { Command } from 'commander'
 import { Hono } from 'hono'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import type * as RuntimeModule from './runtime.js'
 
 // Mock dependencies
 vi.mock('node:fs', () => ({
   existsSync: vi.fn(),
   realpathSync: vi.fn(),
+  readFileSync: vi.fn(),
 }))
 
 vi.mock('node:path', () => ({
@@ -14,6 +17,27 @@ vi.mock('node:path', () => ({
 
 vi.mock('../../utils/build.js', () => ({
   buildAndImportApp: vi.fn(),
+}))
+
+vi.mock('../../utils/bindings.js', () => ({
+  maybeLoadBindings: vi.fn(async () => undefined),
+}))
+
+vi.mock('./runtime.js', async (importOriginal) => {
+  const original = await importOriginal<typeof RuntimeModule>()
+  return { ...original, runInRuntime: vi.fn() }
+})
+
+vi.mock('../../utils/workerd.js', () => ({
+  runOnWorkerd: vi.fn(),
+  findWranglerConfig: vi.fn(),
+  hasCloudflareConfig: vi.fn(() => false),
+}))
+
+vi.mock('../../utils/vite.js', () => ({
+  startVite: vi.fn(),
+  hasViteConfig: vi.fn(() => false),
+  VITE_NOTE: '',
 }))
 
 import { requestCommand } from './index.js'
@@ -25,23 +49,34 @@ vi.mock('../../utils/file.js', () => ({
 
 describe('requestCommand', () => {
   let program: Command
-  let consoleLogSpy: ReturnType<typeof vi.spyOn>
-  let consoleWarnSpy: ReturnType<typeof vi.spyOn>
-  let mockModules: any
-  let mockBuildAndImportApp: any
+  const spyOnConsole = (method: 'log' | 'warn' | 'error') =>
+    vi.spyOn(console, method).mockImplementation(() => {})
+  let consoleLogSpy: ReturnType<typeof spyOnConsole>
+  let consoleWarnSpy: ReturnType<typeof spyOnConsole>
+  let consoleErrorSpy: ReturnType<typeof spyOnConsole>
+  const getMockModules = async () => ({
+    existsSync: vi.mocked((await import('node:fs')).existsSync),
+    realpathSync: vi.mocked((await import('node:fs')).realpathSync),
+    readFileSync: vi.mocked((await import('node:fs')).readFileSync),
+    resolve: vi.mocked((await import('node:path')).resolve),
+  })
+  const getMockBuildAndImportApp = async () =>
+    vi.mocked((await import('../../utils/build.js')).buildAndImportApp)
 
-  const createBuildIterator = (app: Hono) => {
-    const iterator = {
-      next: vi
-        .fn()
-        .mockResolvedValueOnce({ value: app, done: false })
-        .mockResolvedValueOnce({ value: undefined, done: true }),
-      return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
-      [Symbol.asyncIterator]() {
-        return this
-      },
+  let mockModules: Awaited<ReturnType<typeof getMockModules>>
+  let mockBuildAndImportApp: Awaited<ReturnType<typeof getMockBuildAndImportApp>>
+
+  const stubStdin = (content: string) => {
+    const original = Object.getOwnPropertyDescriptor(process, 'stdin')!
+    const fake = Readable.from([Buffer.from(content)])
+    Object.defineProperty(process, 'stdin', { value: fake, configurable: true })
+    return () => {
+      Object.defineProperty(process, 'stdin', original)
     }
-    return iterator
+  }
+
+  async function* createBuildIterator(app: Hono): AsyncGenerator<Hono> {
+    yield app
   }
 
   const setupBasicMocks = (appPath: string, mockApp: Hono) => {
@@ -56,17 +91,13 @@ describe('requestCommand', () => {
   beforeEach(async () => {
     program = new Command()
     requestCommand(program)
-    consoleLogSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-    consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    consoleLogSpy = spyOnConsole('log')
+    consoleWarnSpy = spyOnConsole('warn')
+    consoleErrorSpy = spyOnConsole('error')
 
     // Get mocked modules
-    mockModules = {
-      existsSync: vi.mocked((await import('node:fs')).existsSync),
-      realpathSync: vi.mocked((await import('node:fs')).realpathSync),
-      resolve: vi.mocked((await import('node:path')).resolve),
-    }
-
-    mockBuildAndImportApp = vi.mocked((await import('../../utils/build.js')).buildAndImportApp)
+    mockModules = await getMockModules()
+    mockBuildAndImportApp = await getMockBuildAndImportApp()
 
     vi.clearAllMocks()
   })
@@ -74,25 +105,64 @@ describe('requestCommand', () => {
   afterEach(() => {
     consoleLogSpy.mockRestore()
     consoleWarnSpy.mockRestore()
+    consoleErrorSpy.mockRestore()
     vi.restoreAllMocks()
   })
 
-  it('should json request body output when default', async () => {
+  it('should output the JSON envelope by default', async () => {
     const mockApp = new Hono()
     const jsonBody = { message: 'Success' }
     mockApp.get('/data', (c) => c.json(jsonBody))
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/data', 'test-app.js'])
-    expect(consoleLogSpy).toHaveBeenCalledWith(JSON.stringify(jsonBody, null, 2))
+    await program.parseAsync(['node', 'test', 'request', '/data', 'test-app.js'])
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: jsonBody,
+      },
+    })
   })
 
-  it('should text request body output when default', async () => {
+  it('should correct curl-style arguments with the exact command', async () => {
+    const mockApp = new Hono()
+    setupBasicMocks('test-app.js', mockApp)
+    mockModules.existsSync.mockReturnValue(false)
+    await program.parseAsync(['node', 'test', 'request', 'GET', '/data'])
+    const output = JSON.parse(consoleLogSpy.mock.calls[0][0])
+    expect(output.ok).toBe(false)
+    expect(output.error.code).toBe('INVALID_ARGUMENTS')
+    expect(output.error.suggestions).toEqual(['hono request /data -X GET'])
+  })
+
+  it('should print one-line JSON without headers with --compact', async () => {
+    const mockApp = new Hono()
+    mockApp.get('/data', (c) => c.json({ ok: 1 }))
+    setupBasicMocks('test-app.js', mockApp)
+    await program.parseAsync(['node', 'test', 'request', '/data', 'test-app.js', '--compact'])
+    const raw = consoleLogSpy.mock.calls[0][0]
+    expect(raw).not.toContain('\n')
+    expect(JSON.parse(raw)).toEqual({
+      ok: true,
+      data: { status: 200, body: { ok: 1 } },
+    })
+  })
+
+  it('should output a text body as a string in the envelope', async () => {
     const mockApp = new Hono()
     const text = 'Hello, World!'
     mockApp.get('/data', (c) => c.text(text))
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/data', 'test-app.js'])
-    expect(consoleLogSpy).toHaveBeenCalledWith(text)
+    await program.parseAsync(['node', 'test', 'request', '/data', 'test-app.js'])
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'text/plain;charset=UTF-8' },
+        body: text,
+      },
+    })
   })
 
   it('should handle GET request to specific file', async () => {
@@ -102,7 +172,7 @@ describe('requestCommand', () => {
     const expectedPath = 'test-app.js'
     setupBasicMocks(expectedPath, mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/', 'test-app.js', '-J'])
+    await program.parseAsync(['node', 'test', 'request', '/', 'test-app.js'])
 
     // Verify resolve was called with correct arguments
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'test-app.js')
@@ -113,17 +183,14 @@ describe('requestCommand', () => {
       sourcemap: true,
     })
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: { message: 'Hello' },
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { message: 'Hello' },
+      },
+    })
   })
 
   it('should handle GET request to specific file with watch option', async () => {
@@ -133,7 +200,7 @@ describe('requestCommand', () => {
     const expectedPath = 'test-app.js'
     setupBasicMocks(expectedPath, mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-w', '-P', '/', 'test-app.js', '--json'])
+    await program.parseAsync(['node', 'test', 'request', '-w', '/', 'test-app.js'])
 
     // Verify resolve was called with correct arguments
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'test-app.js')
@@ -144,17 +211,14 @@ describe('requestCommand', () => {
       sourcemap: true,
     })
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: { message: 'Hello' },
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { message: 'Hello' },
+      },
+    })
   })
 
   it('should handle JSON response with charset in Content-Type', async () => {
@@ -167,50 +231,36 @@ describe('requestCommand', () => {
     )
     setupBasicMocks('test-app.js', mockApp)
 
-    await program.parseAsync([
-      'node',
-      'test',
-      'request',
-      '-P',
-      '/json-charset',
-      '-J',
-      'test-app.js',
-    ])
+    await program.parseAsync(['node', 'test', 'request', '/json-charset', 'test-app.js'])
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: jsonBody,
-          headers: { 'content-type': 'application/json; charset=utf-8' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json; charset=utf-8' },
+        body: jsonBody,
+      },
+    })
   })
 
-  // This test validates that `formatResponseBody` returns an object (not a string) when the response is JSON and the -J flag is used.
-  // It ensures that the final output JSON contains the response body as a nested object, rather than a double-stringified JSON string.
-  it('should return object body in JSON output when response is JSON and -J is used', async () => {
+  // The output must contain the response body as a nested object,
+  // not a double-stringified JSON string.
+  it('should return object body in JSON output when response is JSON', async () => {
     const mockApp = new Hono()
     const jsonBody = { foo: 'bar', nested: { a: 1 } }
     mockApp.get('/json-obj', (c) => c.json(jsonBody))
     setupBasicMocks('test-app.js', mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/json-obj', '-J', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/json-obj', 'test-app.js'])
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: jsonBody, // Should be the object itself, not stringified JSON string
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: jsonBody,
+      },
+    })
   })
 
   it('should handle POST request with data', async () => {
@@ -227,30 +277,25 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/data',
       '-X',
       'POST',
       '-d',
       'test data',
       'test-app.js',
-      '-J',
     ])
 
     // Verify resolve was called with correct arguments
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'test-app.js')
 
-    const expectedOutput = JSON.stringify(
-      {
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
         status: 201,
-        body: { received: 'test data' },
         headers: { 'content-type': 'application/json', 'x-custom-header': 'test-value' },
+        body: { received: 'test data' },
       },
-      null,
-      2
-    )
-
-    expect(consoleLogSpy).toHaveBeenCalledWith(expectedOutput)
+    })
   })
 
   it('should handle default app path when no file provided', async () => {
@@ -260,7 +305,7 @@ describe('requestCommand', () => {
     const expectedPath = 'src/index.js'
 
     // Override existsSync to only return true for the resolved path of src/index.js
-    mockModules.existsSync.mockImplementation((path: string) => {
+    mockModules.existsSync.mockImplementation((path) => {
       const resolvedPath = `${process.cwd()}/${expectedPath}`
       return path === resolvedPath
     })
@@ -270,24 +315,21 @@ describe('requestCommand', () => {
     })
     mockBuildAndImportApp.mockReturnValue(createBuildIterator(mockApp))
 
-    await program.parseAsync(['node', 'test', 'request', '-J'])
+    await program.parseAsync(['node', 'test', 'request', '/'])
 
     // Verify resolve was called with correct arguments for default candidates
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'src/index.ts')
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'src/index.tsx')
     expect(mockModules.resolve).toHaveBeenCalledWith(process.cwd(), 'src/index.js')
 
-    const expectedOutput = JSON.stringify(
-      {
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
         status: 200,
-        body: { message: 'Default app' },
         headers: { 'content-type': 'application/json' },
+        body: { message: 'Default app' },
       },
-      null,
-      2
-    )
-
-    expect(consoleLogSpy).toHaveBeenCalledWith(expectedOutput)
+    })
   })
 
   it('should handle single header option correctly', async () => {
@@ -307,27 +349,20 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/api/test',
       '-H',
       'Authorization: Bearer token123',
       'test-app.js',
-      '-J',
     ])
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: {
-            auth: 'Bearer token123',
-          },
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { auth: 'Bearer token123' },
+      },
+    })
   })
 
   it('should handle multiple header options correctly', async () => {
@@ -346,7 +381,6 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/api/multi',
       '-H',
       'Authorization: Bearer token456',
@@ -355,20 +389,16 @@ describe('requestCommand', () => {
       '-H',
       'X-Custom-Header: custom-value',
       'test-app.js',
-      '-J',
     ])
 
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: { auth: 'Bearer token456', userAgent: 'TestClient/1.0', custom: 'custom-value' },
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { auth: 'Bearer token456', userAgent: 'TestClient/1.0', custom: 'custom-value' },
+      },
+    })
   })
 
   it('should handle no header options correctly', async () => {
@@ -381,21 +411,14 @@ describe('requestCommand', () => {
     const expectedPath = 'test-app.js'
     setupBasicMocks(expectedPath, mockApp)
 
-    await program.parseAsync([
-      'node',
-      'test',
-      'request',
-      '-P',
-      '/api/noheader',
-      'test-app.js',
-      '-J',
-    ])
+    await program.parseAsync(['node', 'test', 'request', '/api/noheader', 'test-app.js'])
 
     // Should not include any custom headers, only default ones
-    const output = consoleLogSpy.mock.calls[0][0] as string
+    const output = consoleLogSpy.mock.calls[0][0]
     const result = JSON.parse(output)
-    expect(result.status).toBe(200)
-    expect(result.headers['content-type']).toBe('application/json')
+    expect(result.ok).toBe(true)
+    expect(result.data.status).toBe(200)
+    expect(result.data.headers['content-type']).toBe('application/json')
   })
 
   it('should handle malformed header gracefully', async () => {
@@ -411,28 +434,23 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/api/malformed',
       '-H',
       'MalformedHeader', // Missing colon
       '-H',
       'ValidHeader: value',
       'test-app.js',
-      '-J',
     ])
 
     // Should still work, malformed header is ignored
-    expect(consoleLogSpy).toHaveBeenCalledWith(
-      JSON.stringify(
-        {
-          status: 200,
-          body: { success: true },
-          headers: { 'content-type': 'application/json' },
-        },
-        null,
-        2
-      )
-    )
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body: { success: true },
+      },
+    })
   })
 
   it('should handle HTML response', async () => {
@@ -440,7 +458,7 @@ describe('requestCommand', () => {
     const htmlContent = '<h1>Hello World</h1>'
     mockApp.get('/html', (c) => c.html(htmlContent))
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/html', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/html', '--plain', 'test-app.js'])
     expect(consoleLogSpy).toHaveBeenCalledWith(htmlContent)
   })
 
@@ -449,7 +467,7 @@ describe('requestCommand', () => {
     const xmlContent = '<root><message>Hello</message></root>'
     mockApp.get('/xml', (c) => c.body(xmlContent, 200, { 'Content-Type': 'application/xml' }))
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/xml', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/xml', '--plain', 'test-app.js'])
     expect(consoleLogSpy).toHaveBeenCalledWith(xmlContent)
   })
 
@@ -458,9 +476,27 @@ describe('requestCommand', () => {
     const pngData = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0])
     mockApp.get('/image.png', (c) => c.body(pngData.buffer, 200, { 'Content-Type': 'image/png' }))
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/image.png', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/image.png', '--plain', 'test-app.js'])
     expect(consoleWarnSpy).toHaveBeenCalledWith('Binary output can mess up your terminal.')
     expect(consoleLogSpy).not.toHaveBeenCalled()
+  })
+
+  it('should output null body with binary flag for binary response by default', async () => {
+    const mockApp = new Hono()
+    const pngData = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0])
+    mockApp.get('/image.png', (c) => c.body(pngData.buffer, 200, { 'Content-Type': 'image/png' }))
+    setupBasicMocks('test-app.js', mockApp)
+    await program.parseAsync(['node', 'test', 'request', '/image.png', 'test-app.js'])
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+      ok: true,
+      data: {
+        status: 200,
+        headers: { 'content-type': 'image/png' },
+        body: null,
+        binary: true,
+      },
+    })
+    expect(consoleWarnSpy).not.toHaveBeenCalled()
   })
 
   it('should warn on binary PDF response', async () => {
@@ -470,7 +506,7 @@ describe('requestCommand', () => {
       c.body(pdfData.buffer, 200, { 'Content-Type': 'application/pdf' })
     )
     setupBasicMocks('test-app.js', mockApp)
-    await program.parseAsync(['node', 'test', 'request', '-P', '/document.pdf', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/document.pdf', '--plain', 'test-app.js'])
     expect(consoleWarnSpy).toHaveBeenCalledWith('Binary output can mess up your terminal.')
     expect(consoleLogSpy).not.toHaveBeenCalled()
   })
@@ -484,18 +520,11 @@ describe('requestCommand', () => {
     const text = 'Hello, World!'
     mockApp2.get('/resource', (c) => c.text(text))
 
-    const iterator = {
-      next: vi
-        .fn()
-        .mockResolvedValueOnce({ value: mockApp1, done: false })
-        .mockResolvedValueOnce({ value: mockApp2, done: false })
-        .mockResolvedValueOnce({ value: undefined, done: true }),
-      return: vi.fn().mockResolvedValue({ value: undefined, done: true }),
-      [Symbol.asyncIterator]() {
-        return this
-      },
+    async function* iterator(): AsyncGenerator<Hono> {
+      yield mockApp1
+      yield mockApp2
     }
-    mockBuildAndImportApp.mockReturnValue(iterator)
+    mockBuildAndImportApp.mockReturnValue(iterator())
 
     mockModules.existsSync.mockReturnValue(true)
     mockModules.realpathSync.mockReturnValue('test-app.js')
@@ -503,7 +532,15 @@ describe('requestCommand', () => {
       return `${cwd}/${path}`
     })
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/resource', '-w', 'test-app.js'])
+    await program.parseAsync([
+      'node',
+      'test',
+      'request',
+      '/resource',
+      '-w',
+      '--plain',
+      'test-app.js',
+    ])
 
     expect(consoleWarnSpy).toHaveBeenCalledWith('Binary output can mess up your terminal.')
     expect(consoleLogSpy).toHaveBeenCalledWith(text)
@@ -523,18 +560,17 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/save-json',
       '-o',
       outputPath,
       'test-app.js',
     ])
 
-    expect(mockSaveFile).toHaveBeenCalledWith(
-      new TextEncoder().encode(JSON.stringify(jsonBody)).buffer,
-      outputPath
-    )
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new TextDecoder().decode(saved[0])).toBe(JSON.stringify(jsonBody))
+    expect(saved[1]).toBe(outputPath)
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
+    expect(JSON.parse(consoleLogSpy.mock.calls[0][0]).data.savedTo).toBe(outputPath)
   })
 
   it('should save binary response to specified file with -o option', async () => {
@@ -553,15 +589,16 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/save-binary',
       '-o',
       outputPath,
       'test-app.js',
     ])
 
-    expect(mockSaveFile).toHaveBeenCalledWith(binaryData, outputPath)
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new Uint8Array(saved[0])).toEqual(new Uint8Array(binaryData))
+    expect(saved[1]).toBe(outputPath)
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
   })
 
   it('should save response to remote-named file with -O option', async () => {
@@ -577,14 +614,13 @@ describe('requestCommand', () => {
     )
     mockGetFilenameFromPath.mockReturnValue('index.html')
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/index.html', '-O', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/index.html', '-O', 'test-app.js'])
 
     expect(mockGetFilenameFromPath).toHaveBeenCalledWith('/index.html', 'text/html; charset=UTF-8')
-    expect(mockSaveFile).toHaveBeenCalledWith(
-      new TextEncoder().encode(htmlContent).buffer,
-      'index.html'
-    )
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to index.html`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new TextDecoder().decode(saved[0])).toBe(htmlContent)
+    expect(saved[1]).toBe('index.html')
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to index.html`)
   })
 
   it('should save binary response to remote-named file with -O option', async () => {
@@ -600,11 +636,13 @@ describe('requestCommand', () => {
     )
     mockGetFilenameFromPath.mockReturnValue('image.png')
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/image.png', '-O', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/image.png', '-O', 'test-app.js'])
 
     expect(mockGetFilenameFromPath).toHaveBeenCalledWith('/image.png', 'image/png')
-    expect(mockSaveFile).toHaveBeenCalledWith(pngData, 'image.png')
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to image.png`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new Uint8Array(saved[0])).toEqual(new Uint8Array(pngData))
+    expect(saved[1]).toBe('image.png')
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to image.png`)
   })
 
   it('should save response to "index" when remote-name option is used with root path', async () => {
@@ -620,11 +658,13 @@ describe('requestCommand', () => {
     )
     mockGetFilenameFromPath.mockReturnValue('index')
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/', '-O', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/', '-O', 'test-app.js'])
 
     expect(mockGetFilenameFromPath).toHaveBeenCalledWith('/', 'text/html; charset=UTF-8')
-    expect(mockSaveFile).toHaveBeenCalledWith(new TextEncoder().encode(htmlContent).buffer, 'index')
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to index`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new TextDecoder().decode(saved[0])).toBe(htmlContent)
+    expect(saved[1]).toBe('index')
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to index`)
   })
 
   it('should prioritize -o over -O when both are present', async () => {
@@ -645,34 +685,21 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/text.txt',
       '-o',
       outputPath,
       '-O',
       'test-app.js',
-      '-J',
     ])
 
     expect(mockGetFilenameFromPath).not.toHaveBeenCalled()
-    expect(mockSaveFile).toHaveBeenCalledWith(
-      new TextEncoder().encode(
-        JSON.stringify(
-          {
-            status: 200,
-            body: textContent,
-            headers: { 'content-type': 'text/plain;charset=UTF-8' },
-          },
-          null,
-          2
-        )
-      ).buffer,
-      outputPath
-    )
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new TextDecoder().decode(saved[0])).toBe(textContent)
+    expect(saved[1]).toBe(outputPath)
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
   })
 
-  it('should protocol headers and save when default', async () => {
+  it('should save the raw response body with -o by default', async () => {
     const mockApp = new Hono()
     const jsonBody = { data: 'filtered' }
     mockApp.get('/filtered-data', (c) => c.json(jsonBody))
@@ -686,18 +713,16 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/filtered-data',
       '-o',
       outputPath,
       'test-app.js',
     ])
 
-    expect(mockSaveFile).toHaveBeenCalledWith(
-      new TextEncoder().encode(JSON.stringify(jsonBody, null, 2)).buffer,
-      outputPath
-    )
-    expect(consoleLogSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
+    const saved = mockSaveFile.mock.calls[0]
+    expect(new TextDecoder().decode(saved[0])).toBe(JSON.stringify(jsonBody))
+    expect(saved[1]).toBe(outputPath)
+    expect(consoleErrorSpy).toHaveBeenCalledWith(`Saved response to ${outputPath}`)
   })
 
   it('should include protocol and headers with --include option', async () => {
@@ -706,7 +731,7 @@ describe('requestCommand', () => {
     mockApp.get('/text', (c) => c.text(textBody, 200, { 'X-Custom-Header': 'IncludeValue' }))
     setupBasicMocks('test-app.js', mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/text', '-i', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/text', '--plain', '-i', 'test-app.js'])
 
     const expectedOutput = [
       '200',
@@ -725,7 +750,7 @@ describe('requestCommand', () => {
     mockApp.get('/text', (c) => c.text(textBody, 200, { 'X-Custom-Header': 'HeadValue' }))
     setupBasicMocks('test-app.js', mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/text', '-I', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/text', '--plain', '-I', 'test-app.js'])
 
     const expectedOutput = [
       '200',
@@ -743,7 +768,16 @@ describe('requestCommand', () => {
     mockApp.get('/text', (c) => c.text(textBody, 200, { 'X-Custom-Header': 'PrioritizeValue' }))
     setupBasicMocks('test-app.js', mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-P', '/text', '-i', '-I', 'test-app.js'])
+    await program.parseAsync([
+      'node',
+      'test',
+      'request',
+      '/text',
+      '--plain',
+      '-i',
+      '-I',
+      'test-app.js',
+    ])
 
     const expectedOutput = [
       '200',
@@ -755,7 +789,7 @@ describe('requestCommand', () => {
     expect(consoleLogSpy).toHaveBeenCalledWith(expectedOutput)
   })
 
-  it('should display JSON body correctly with --json and --include options', async () => {
+  it('should display JSON body correctly with --plain and --include options', async () => {
     const mockApp = new Hono()
     const jsonBody = { message: 'Hello JSON' }
     mockApp.get('/json-data', (c) => c.json(jsonBody))
@@ -765,9 +799,8 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
-      '-P',
       '/json-data',
-      '-J',
+      '--plain',
       '-i',
       'test-app.js',
     ])
@@ -789,7 +822,7 @@ describe('requestCommand', () => {
     const expectedPath = 'test-app.js'
     setupBasicMocks(expectedPath, mockApp)
 
-    await program.parseAsync(['node', 'test', 'request', '-e', 'pg', 'test-app.js'])
+    await program.parseAsync(['node', 'test', 'request', '/', '-e', 'pg', 'test-app.js'])
 
     expect(mockBuildAndImportApp).toHaveBeenCalledWith(expectedPath, {
       external: ['@hono/node-server', 'pg'],
@@ -809,6 +842,7 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
+      '/',
       '-e',
       'pg',
       '-e',
@@ -836,6 +870,7 @@ describe('requestCommand', () => {
       'node',
       'test',
       'request',
+      '/',
       '--external',
       'pg',
       '--external',
@@ -884,7 +919,7 @@ describe('requestCommand', () => {
         mockApp.get('/test', (c) => c.body(jsonString, 200, { 'Content-Type': contentType }))
         setupBasicMocks('test-app.js', mockApp)
 
-        await program.parseAsync(['node', 'test', 'request', '-P', '/test', 'test-app.js'])
+        await program.parseAsync(['node', 'test', 'request', '/test', '--plain', 'test-app.js'])
 
         expect(consoleLogSpy).toHaveBeenCalledWith(formattedJsonString)
       })
@@ -896,10 +931,459 @@ describe('requestCommand', () => {
         mockApp.get('/test', (c) => c.body(jsonString, 200, { 'Content-Type': contentType }))
         setupBasicMocks('test-app.js', mockApp)
 
-        await program.parseAsync(['node', 'test', 'request', '-P', '/test', 'test-app.js'])
+        await program.parseAsync(['node', 'test', 'request', '/test', '--plain', 'test-app.js'])
 
         expect(consoleLogSpy).toHaveBeenCalledWith(jsonString)
       })
+    })
+  })
+
+  it('should print a JSON error when the entry file is not found', async () => {
+    mockModules.existsSync.mockReturnValue(false)
+    mockModules.resolve.mockImplementation((cwd: string, path: string) => `${cwd}/${path}`)
+
+    await program.parseAsync(['node', 'test', 'request', '/', 'missing.ts'])
+
+    const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+    expect(parsed.ok).toBe(false)
+    expect(parsed.error.code).toBe('ENTRY_NOT_FOUND')
+    expect(parsed.error.suggestions.length).toBeGreaterThan(0)
+    expect(process.exitCode).toBe(1)
+    process.exitCode = undefined
+  })
+
+  describe('stdin', () => {
+    it('should read the body from a file with -d @file', async () => {
+      const mockApp = new Hono()
+      mockApp.post('/echo', async (c) => c.json({ received: await c.req.text() }))
+      setupBasicMocks('test-app.js', mockApp)
+      mockModules.readFileSync.mockReturnValue('{"name":"Alice"}')
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/echo',
+        '-X',
+        'POST',
+        '-d',
+        '@body.json',
+        'test-app.js',
+      ])
+
+      expect(mockModules.readFileSync).toHaveBeenCalledWith('body.json', 'utf-8')
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toEqual({ received: '{"name":"Alice"}' })
+    })
+
+    it('should read the body from stdin with -d @-', async () => {
+      const mockApp = new Hono()
+      mockApp.post('/echo', async (c) => c.json({ received: await c.req.text() }))
+      setupBasicMocks('test-app.js', mockApp)
+      const restore = stubStdin('from stdin')
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/echo',
+        '-X',
+        'POST',
+        '-d',
+        '@-',
+        'test-app.js',
+      ])
+      restore()
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toEqual({ received: 'from stdin' })
+    })
+
+    it('should read the app code from stdin with -', async () => {
+      const mockApp = new Hono()
+      mockApp.get('/', (c) => c.text('from code'))
+      const restore = stubStdin('export default app')
+      mockBuildAndImportApp.mockReturnValue(createBuildIterator(mockApp))
+
+      await program.parseAsync(['node', 'test', 'request', '/', '-'])
+      restore()
+
+      expect(mockBuildAndImportApp).toHaveBeenCalledWith(
+        { code: 'export default app' },
+        { external: ['@hono/node-server'] }
+      )
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toBe('from code')
+    })
+
+    it('should wrap stdin code without a default export', async () => {
+      const mockApp = new Hono()
+      mockApp.get('/', (c) => c.text('wrapped'))
+      const restore = stubStdin('app.get("/", (c) => c.text("wrapped"))')
+      mockBuildAndImportApp.mockReturnValue(createBuildIterator(mockApp))
+
+      await program.parseAsync(['node', 'test', 'request', '/', '-'])
+      restore()
+
+      expect(mockBuildAndImportApp).toHaveBeenCalledWith(
+        {
+          code:
+            "import { Hono } from 'hono'\n" +
+            'const app = new Hono()\n' +
+            'app.get("/", (c) => c.text("wrapped"))\n' +
+            'export default app\n',
+        },
+        { external: ['@hono/node-server'] }
+      )
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toBe('wrapped')
+    })
+
+    it('should reject - together with -d @-', async () => {
+      await program.parseAsync(['node', 'test', 'request', '/', '-', '-d', '@-'])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.ok).toBe(false)
+      expect(parsed.error.code).toBe('INVALID_OPTION')
+      expect(process.exitCode).toBe(1)
+      process.exitCode = undefined
+    })
+
+    it('should reject - together with --watch', async () => {
+      await program.parseAsync(['node', 'test', 'request', '/', '-', '-w'])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.ok).toBe(false)
+      expect(parsed.error.code).toBe('INVALID_OPTION')
+      expect(process.exitCode).toBe(1)
+      process.exitCode = undefined
+    })
+  })
+
+  describe('trace', () => {
+    it('should include matchedRoutes with --trace', async () => {
+      const mockApp = new Hono()
+      mockApp.use(async function auth(_c, next) {
+        await next()
+      })
+      mockApp.get('/api/users/:id', function getUser(c) {
+        return c.json({ id: c.req.param('id') })
+      })
+      setupBasicMocks('test-app.js', mockApp)
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/api/users/123',
+        '--trace',
+        'test-app.js',
+      ])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toEqual({ id: '123' })
+      expect(parsed.data.matchedRoutes).toEqual([
+        { method: 'ALL', path: '/*', name: 'auth', isMiddleware: true },
+        {
+          method: 'GET',
+          path: '/api/users/:id',
+          name: 'getUser',
+          isMiddleware: false,
+          responded: true,
+        },
+      ])
+    })
+
+    it('should reject --trace with --plain', async () => {
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/',
+        '--trace',
+        '--plain',
+        'test-app.js',
+      ])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.ok).toBe(false)
+      expect(parsed.error.code).toBe('INVALID_OPTION')
+      expect(process.exitCode).toBe(1)
+      process.exitCode = undefined
+    })
+  })
+
+  describe('runtime', () => {
+    const getMocks = async () => ({
+      runInRuntime: vi.mocked((await import('./runtime.js')).runInRuntime),
+    })
+
+    it('should run the app on the selected runtime', async () => {
+      const { runInRuntime } = await getMocks()
+      mockModules.existsSync.mockReturnValue(true)
+      mockModules.realpathSync.mockReturnValue('test-app.js')
+      mockModules.resolve.mockImplementation((cwd: string, path: string) => `${cwd}/${path}`)
+      runInRuntime.mockResolvedValue({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        bodyBase64: Buffer.from('{"hi":true}').toString('base64'),
+      })
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/api',
+        '-H',
+        'X-Key: abc',
+        '--runtime',
+        'bun',
+        'test-app.js',
+      ])
+
+      expect(runInRuntime).toHaveBeenCalledWith('bun', 'test-app.js', [], {
+        path: '/api',
+        method: 'GET',
+        headers: { 'X-Key': 'abc' },
+      })
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed).toEqual({
+        ok: true,
+        data: {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { hi: true },
+          runtime: 'bun',
+        },
+      })
+    })
+
+    it('should reject an unknown runtime', async () => {
+      await program.parseAsync(['node', 'test', 'request', '/', '--runtime', 'php', 'test-app.js'])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.ok).toBe(false)
+      expect(parsed.error.code).toBe('INVALID_OPTION')
+      expect(process.exitCode).toBe(1)
+      process.exitCode = undefined
+    })
+
+    it('should run the app on workerd with the wrangler config', async () => {
+      const runOnWorkerd = vi.mocked((await import('../../utils/workerd.js')).runOnWorkerd)
+      const body = JSON.stringify({ who: 'workerd' })
+      runOnWorkerd.mockResolvedValue({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        body,
+        response: new Response(body, {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      })
+
+      await program.parseAsync(['node', 'test', 'request', '/api', '--runtime', 'workerd'])
+
+      expect(runOnWorkerd).toHaveBeenCalledWith({ path: '/api', method: 'GET', headers: {} })
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed).toEqual({
+        ok: true,
+        data: {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: { who: 'workerd' },
+          runtime: 'workerd',
+        },
+      })
+    })
+
+    it('should send the request through the Vite dev server with --runtime vite', async () => {
+      const vite = await import('../../utils/vite.js')
+      const target = {
+        request: vi.fn(async (input: Request) =>
+          Response.json({ method: input.method, body: await input.text() })
+        ),
+        loadModule: vi.fn(),
+        onChange: vi.fn(),
+        dispose: vi.fn(async () => {}),
+      }
+      vi.mocked(vite.startVite).mockResolvedValue(target)
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/api',
+        '-X',
+        'POST',
+        '-d',
+        'hi',
+        '--runtime',
+        'vite',
+        '--compact',
+      ])
+
+      expect(target.dispose).toHaveBeenCalledTimes(1)
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed).toEqual({
+        ok: true,
+        data: { status: 200, body: { method: 'POST', body: 'hi' }, runtime: 'vite' },
+      })
+    })
+
+    it('should use vite without --runtime in a cf project, but node with --trace', async () => {
+      const workerd = await import('../../utils/workerd.js')
+      const vite = await import('../../utils/vite.js')
+      vi.mocked(workerd.hasCloudflareConfig).mockReturnValue(true)
+      vi.mocked(vite.hasViteConfig).mockReturnValue(true)
+      const target = {
+        request: vi.fn(async () => new Response('from vite')),
+        loadModule: vi.fn(),
+        onChange: vi.fn(),
+        dispose: vi.fn(async () => {}),
+      }
+      vi.mocked(vite.startVite).mockResolvedValue(target)
+
+      await program.parseAsync(['node', 'test', 'request', '/', '--compact'])
+      expect(JSON.parse(consoleLogSpy.mock.calls[0][0])).toEqual({
+        ok: true,
+        data: { status: 200, body: 'from vite', runtime: 'vite' },
+      })
+
+      const app = new Hono()
+      app.get('/', (c) => c.text('from node'))
+      mockModules.existsSync.mockReturnValue(true)
+      mockModules.realpathSync.mockReturnValue('src/index.ts')
+      mockModules.resolve.mockImplementation((cwd: string, path: string) => `${cwd}/${path}`)
+      mockBuildAndImportApp.mockReturnValue(createBuildIterator(app))
+      await program.parseAsync(['node', 'test', 'request', '/', '--trace'])
+      expect(JSON.parse(consoleLogSpy.mock.calls[1][0]).data.body).toBe('from node')
+      expect(vite.startVite).toHaveBeenCalledTimes(1)
+      vi.mocked(workerd.hasCloudflareConfig).mockReturnValue(false)
+      vi.mocked(vite.hasViteConfig).mockReturnValue(false)
+    })
+
+    it('should resend through Vite on a change with --watch in a cf project', async () => {
+      const workerd = await import('../../utils/workerd.js')
+      const vite = await import('../../utils/vite.js')
+      vi.mocked(workerd.hasCloudflareConfig).mockReturnValue(true)
+      vi.mocked(vite.hasViteConfig).mockReturnValue(true)
+      let changed = () => {}
+      let version = 0
+      const target = {
+        request: vi.fn(async () => new Response(`v${++version}`)),
+        loadModule: vi.fn(),
+        onChange: vi.fn((listener: () => void) => {
+          changed = listener
+        }),
+        dispose: vi.fn(async () => {}),
+      }
+      vi.mocked(vite.startVite).mockResolvedValue(target)
+
+      // --watch never returns
+      void program.parseAsync(['node', 'test', 'request', '/', '--watch', '--compact'])
+      await vi.waitFor(() => expect(consoleLogSpy).toHaveBeenCalledTimes(1))
+      // Changes close together send one request
+      changed()
+      changed()
+      await vi.waitFor(() => expect(consoleLogSpy).toHaveBeenCalledTimes(2))
+      expect(target.request).toHaveBeenCalledTimes(2)
+      expect(JSON.parse(consoleLogSpy.mock.calls[1][0])).toEqual({
+        ok: true,
+        data: { status: 200, body: 'v2', runtime: 'vite' },
+      })
+      vi.mocked(workerd.hasCloudflareConfig).mockReturnValue(false)
+      vi.mocked(vite.hasViteConfig).mockReturnValue(false)
+    })
+
+    it('should reject a file argument and --trace with vite', async () => {
+      await program.parseAsync(['node', 'test', 'request', '/', 'src/app.ts', '--runtime', 'vite'])
+      await program.parseAsync(['node', 'test', 'request', '/', '--runtime', 'vite', '--trace'])
+
+      for (const call of consoleLogSpy.mock.calls) {
+        expect(JSON.parse(call[0]).error.code).toBe('INVALID_OPTION')
+      }
+      expect(consoleLogSpy).toHaveBeenCalledTimes(2)
+      process.exitCode = undefined
+    })
+
+    it('should reject a file argument with workerd', async () => {
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/',
+        'src/index.ts',
+        '--runtime',
+        'workerd',
+      ])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.ok).toBe(false)
+      expect(parsed.error.code).toBe('INVALID_OPTION')
+      process.exitCode = undefined
+    })
+
+    it('should reject --no-bindings with another runtime', async () => {
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/',
+        '--runtime',
+        'workerd',
+        '--no-bindings',
+      ])
+      const output = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(output.error.code).toBe('INVALID_OPTION')
+      expect(output.error.message).toBe('--no-bindings applies to --runtime node only')
+      process.exitCode = undefined
+    })
+
+    it('should reject --runtime bun with --watch or --trace', async () => {
+      await program.parseAsync(['node', 'test', 'request', '/', 'a.ts', '--runtime', 'bun', '-w'])
+      expect(JSON.parse(consoleLogSpy.mock.calls[0][0]).error.code).toBe('INVALID_OPTION')
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/',
+        'a.ts',
+        '--runtime',
+        'deno',
+        '--trace',
+      ])
+      expect(JSON.parse(consoleLogSpy.mock.calls[1][0]).error.code).toBe('INVALID_OPTION')
+      process.exitCode = undefined
+    })
+  })
+
+  describe('404 trace suggestion', () => {
+    it('should suggest --trace on a 404 response', async () => {
+      const mockApp = new Hono()
+      mockApp.get('/exists', (c) => c.text('ok'))
+      setupBasicMocks('test-app.js', mockApp)
+
+      await program.parseAsync(['node', 'test', 'request', '/missing', 'test-app.js'])
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.status).toBe(404)
+      expect(parsed.data.suggestions).toEqual([
+        'See which routes matched: hono request /missing --trace',
+      ])
+    })
+
+    it('should not suggest --trace on a success or when tracing already', async () => {
+      const mockApp = new Hono()
+      mockApp.get('/exists', (c) => c.text('ok'))
+      setupBasicMocks('test-app.js', mockApp)
+
+      await program.parseAsync(['node', 'test', 'request', '/exists', 'test-app.js'])
+      expect(JSON.parse(consoleLogSpy.mock.calls[0][0]).data.suggestions).toBeUndefined()
+
+      setupBasicMocks('test-app.js', mockApp)
+      await program.parseAsync(['node', 'test', 'request', '/missing', '--trace', 'test-app.js'])
+      expect(JSON.parse(consoleLogSpy.mock.calls[1][0]).data.suggestions).toBeUndefined()
     })
   })
 })

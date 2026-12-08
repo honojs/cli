@@ -11,12 +11,15 @@ made for coding agents, not humans.
 ## Commands
 
 - `pnpm install` — install dependencies
-- `pnpm run build` — build (tsdown)
+- `pnpm run build` — build (`vp pack`)
 - `pnpm run watch` — build with auto-rebuild
-- `pnpm run test` — run tests (Vitest)
-- `pnpm run format:fix && pnpm run lint:fix` — fix format and lint
+- `pnpm run test` — run tests (`vp test`)
+- `pnpm run check:fix` — fix format and lint (`vp check`)
 
-Runtime: Node.js 22+. Package manager: pnpm.
+The toolchain is [Vite+](https://viteplus.dev), like honojs/hono. Its config
+(format, lint, test, pack) is in `vite.config.ts`.
+
+Runtime: Node.js 22.15+. Package manager: pnpm.
 
 ## Architecture
 
@@ -41,7 +44,7 @@ Runtime: Node.js 22+. Package manager: pnpm.
 3. Run the quality gates. All must pass:
 
    ```bash
-   pnpm run format:fix && pnpm run lint:fix
+   pnpm run check:fix
    pnpm run test
    pnpm run build
    ```
@@ -95,10 +98,26 @@ Rank findings by severity: `blocker` / `bug` / `risk` / `nit`.
    package on npm with staged publishing
 3. A maintainer approves the staged package on npmjs.com (needs 2FA)
 
+A prerelease (a version like `0.2.0-next.0`) publishes to the `next`
+dist-tag, so `latest` does not move. Users opt in with
+`npm install @hono/cli@next`. Release it from the `next` branch with
+`pnpm run release --any-branch`.
+
+## Agent DX Log
+
+When a measurement from honojs/agent-dx changes the CLI, record it in
+`docs/agent-dx-log.md` in the same PR: the experiment, the findings,
+and the change.
+
 ## Hono Documentation
 
-Need Hono details? Fetch <https://hono.dev/llms.txt> or a page under
-`https://hono.dev/docs/...`.
+Need Hono details? Fetch <https://hono.dev/llms.txt> to find the right
+page, then fetch the page with the `Accept: text/markdown` header to
+get Markdown.
+
+```bash
+curl -H 'Accept: text/markdown' https://hono.dev/docs/routing
+```
 
 ## Maintaining This File
 

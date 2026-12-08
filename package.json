@@ -1,20 +1,22 @@
 {
   "name": "@hono/cli",
-  "version": "0.1.11",
+  "version": "1.0.0-rc.9",
   "type": "module",
   "bin": {
     "hono": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsdown",
-    "watch": "tsdown --watch",
-    "test": "vitest",
-    "test:run": "vitest --run",
-    "test:watch": "vitest watch",
-    "lint": "eslint --ext js,ts src",
-    "lint:fix": "eslint --ext js,ts src --fix",
-    "format": "prettier src --check",
-    "format:fix": "prettier src --write",
+    "build": "vp pack",
+    "watch": "vp pack --watch",
+    "test": "vp test",
+    "test:run": "vp test --run",
+    "test:watch": "vp test --watch",
+    "check": "vp check",
+    "check:fix": "vp check --fix",
+    "lint": "vp lint src",
+    "lint:fix": "vp lint --fix src",
+    "format": "vp fmt --check src",
+    "format:fix": "vp fmt src",
     "postbuild": "publint",
     "prerelease": "pnpm run build",
     "release": "np --no-publish"
@@ -34,28 +36,28 @@
   },
   "homepage": "https://hono.dev",
   "dependencies": {
-    "@hono/node-server": "^1.19.5",
+    "@bluwy/giget-core": "^0.1.7",
+    "@inquirer/select": "^5.2.6",
     "commander": "^14.0.1",
     "esbuild": "^0.25.10",
-    "hono": "^4.9.12"
+    "hono": "^4.9.12 || ^5.0.0-0"
   },
   "devDependencies": {
     "@babel/parser": "^7.28.5",
     "@babel/types": "^7.28.5",
-    "@hono/eslint-config": "^1.1.1",
     "@types/node": "^24.7.0",
-    "eslint": "^9.37.0",
+    "happy-dom": "^21.0.1",
     "magic-string": "^0.30.21",
     "np": "^10.2.0",
     "pkg-pr-new": "^0.0.62",
-    "prettier": "^3.6.2",
     "publint": "^0.3.14",
-    "tsdown": "^0.20.3",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.0.0",
+    "vite-plus": "1.0.0",
+    "vitest": "5.0.1"
   },
   "packageManager": "pnpm@11.20.0",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.15.0"
   }
 }
