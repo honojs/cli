@@ -13,7 +13,7 @@ import { writeBlock } from './block.js'
 const help: CommandHelp = {
   output:
     '{ "framework": "void", "file": "AGENTS.md", "action": "created", "added": "@hono/cli@1.0.0" }',
-  examples: ['npx @hono/cli@next agent-init', 'hono agent-init --no-install'],
+  examples: ['npx @hono/cli agent-init', 'hono agent-init --no-install'],
   notes: [
     'Tells coding agents to verify changes with Hono CLI: writes a "Hono CLI" block to AGENTS.md (CLAUDE.md when only that exists).',
     'Running it again replaces the block in place.',
