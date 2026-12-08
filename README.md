@@ -6,9 +6,25 @@ It's not a `create-*` command and not a Vite wrapper. It loads your Hono app dir
 
 It also works with a framework built on Hono, such as [Void](#using-hono-cli-with-void).
 
+## Quick Start
+
+Run this in your Hono project:
+
+```bash
+npx @hono/cli agent-init
+```
+
+It adds `@hono/cli` to the project, and writes how to use it into `AGENTS.md`. From then on, your coding agent checks its work with Hono CLI, without starting a server.
+
+Try it yourself:
+
+```bash
+npx hono request /
+```
+
 ## Installation
 
-Install it in your project. Coding agents find it in `package.json`:
+If you only want the command, install it in your project:
 
 ```bash
 npm install -D @hono/cli
