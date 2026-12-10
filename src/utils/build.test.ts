@@ -95,6 +95,10 @@ describe('buildAndImportApp', () => {
           name: 'no-listen',
           setup: expect.any(Function),
         },
+        {
+          name: 'import-meta',
+          setup: expect.any(Function),
+        },
       ],
     })
     expect(result).toBe(mockApp)
@@ -134,6 +138,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'no-listen',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'import-meta',
           setup: expect.any(Function),
         },
       ],
@@ -177,6 +185,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'no-listen',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'import-meta',
           setup: expect.any(Function),
         },
       ],
@@ -353,6 +365,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'no-listen',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'import-meta',
           setup: expect.any(Function),
         },
       ],
