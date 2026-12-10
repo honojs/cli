@@ -5,6 +5,7 @@ import * as esbuild from 'esbuild'
 import type { Plugin } from 'esbuild'
 import type { Hono } from 'hono'
 import { appLogsToStderr, logsToStderr } from './app-logs.js'
+import { importMeta } from './import-meta.js'
 import { noListen } from './no-listen.js'
 import { CliError } from './output.js'
 
@@ -132,6 +133,7 @@ export async function* buildAndImportApp(
         },
       },
       noListen,
+      importMeta,
       ...(options.plugins || []),
     ],
   })
