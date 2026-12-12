@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as esbuild from 'esbuild'
+import { CJS_REQUIRE_BANNER } from '../../utils/build.js'
 import type { AppEntry } from '../../utils/build.js'
 import { noListen } from '../../utils/no-listen.js'
 import { CliError } from '../../utils/output.js'
@@ -143,6 +144,7 @@ export const buildBenchBundle = async (
     format: 'esm',
     target: 'esnext',
     platform: 'node',
+    banner: { js: CJS_REQUIRE_BANNER },
     jsx: 'automatic',
     jsxImportSource: 'hono/jsx',
     external,

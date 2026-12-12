@@ -12,7 +12,7 @@ vi.mock('node:url', () => ({
   pathToFileURL: vi.fn(),
 }))
 
-import { buildAndImportApp } from './build.js'
+import { buildAndImportApp, CJS_REQUIRE_BANNER } from './build.js'
 
 describe('buildAndImportApp', () => {
   const getMockEsbuild = async () => vi.mocked((await import('esbuild')).context)
@@ -85,6 +85,7 @@ describe('buildAndImportApp', () => {
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       platform: 'node',
+      banner: { js: CJS_REQUIRE_BANNER },
       external: [],
       plugins: [
         {
@@ -126,6 +127,7 @@ describe('buildAndImportApp', () => {
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       platform: 'node',
+      banner: { js: CJS_REQUIRE_BANNER },
       external: [],
       plugins: [
         {
@@ -169,6 +171,7 @@ describe('buildAndImportApp', () => {
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       platform: 'node',
+      banner: { js: CJS_REQUIRE_BANNER },
       external: ['@hono/node-server'],
       plugins: [
         {
@@ -345,6 +348,7 @@ describe('buildAndImportApp', () => {
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       platform: 'node',
+      banner: { js: CJS_REQUIRE_BANNER },
       external: [],
       plugins: [
         {

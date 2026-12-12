@@ -27,6 +27,13 @@ registerHooks({
   },
 })
 
+// Provide CommonJS `require` inside ESM bundles so bundled CJS dependencies
+// can call `require('node:...')` or `require(...)` without throwing
+// "Dynamic require of ... is not supported". Uses `process.cwd() + '/'`
+// rather than `import.meta.url` because the bundle is imported via a data URL.
+export const CJS_REQUIRE_BANNER =
+  "import { createRequire as __honoCliCreateRequire } from 'node:module'; const require = __honoCliCreateRequire(process.cwd() + '/');"
+
 /** App source: a file path, or code read from stdin */
 export type AppEntry = string | { code: string }
 
@@ -86,6 +93,7 @@ export async function* buildAndImportApp(
     jsx: 'automatic',
     jsxImportSource: 'hono/jsx',
     platform: 'node',
+    banner: { js: CJS_REQUIRE_BANNER },
     external: options.external || [],
     plugins: [
       {
