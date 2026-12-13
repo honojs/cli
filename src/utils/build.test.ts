@@ -395,7 +395,7 @@ describe('buildAndImportApp', () => {
     expect(mockEsbuild).toHaveBeenCalledWith(
       expect.objectContaining({
         stdin: {
-          contents: expect.stringMatching(/^var __hono_dirname = .*\nexport default app$/),
+          contents: expect.stringMatching(/^var __hono_dirname = .*; export default app$/),
           resolveDir: process.cwd(),
           loader: 'tsx',
           sourcefile: '__stdin__.tsx',

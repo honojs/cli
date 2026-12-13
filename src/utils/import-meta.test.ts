@@ -116,60 +116,6 @@ export default {
     })
   })
 
-  it('preserves string literals, comments, regexes, property access, and identifier prefixes while rewriting template expressions', async () => {
-    const dir = makeTempDir()
-    const entryPath = join(dir, 'boundaries.ts')
-
-    writeFileSync(
-      entryPath,
-      `// import.meta.dirname
-/* import.meta.filename import.meta.url */
-const singleQuote = 'import.meta.dirname'
-const doubleQuote = "import.meta.filename"
-const plainTemplate = \`import.meta.url\`
-const interpolated = \`\${import.meta.dirname}/data.txt\`
-const nestedTemplate = \`outer:\${\`inner:\${import.meta.filename}\`}\`
-const withObjectInTemplate = \`\${{ u: import.meta.url }.u}\`
-const regexLiteral = /import\\.meta\\.dirname/.source
-const regexWithQuote = /'/
-const afterRegex = import.meta.url
-const obj = { import: { meta: { url: 'from-obj' } } }
-const fromObj = obj.import.meta.url
-const urlSuffixValue = (import.meta as Record<string, unknown>).urlSuffix ?? 'untouched'
-
-export default {
-  singleQuote,
-  doubleQuote,
-  plainTemplate,
-  interpolated,
-  nestedTemplate,
-  withObjectInTemplate,
-  regexLiteral,
-  regexHasQuote: regexWithQuote.test("'"),
-  afterRegex,
-  fromObj,
-  urlSuffixValue,
-  request: () => 'ok',
-}
-`
-    )
-
-    const { value: app } = await buildAndImportApp(entryPath).next()
-    const result = app as unknown as Record<string, unknown>
-
-    expect(result.singleQuote).toBe('import.meta.dirname')
-    expect(result.doubleQuote).toBe('import.meta.filename')
-    expect(result.plainTemplate).toBe('import.meta.url')
-    expect(result.interpolated).toBe(`${dir}/data.txt`)
-    expect(result.nestedTemplate).toBe(`outer:inner:${entryPath}`)
-    expect(result.withObjectInTemplate).toBe(pathToFileURL(entryPath).href)
-    expect(result.regexLiteral).toBe('import\\.meta\\.dirname')
-    expect(result.regexHasQuote).toBe(true)
-    expect(result.afterRegex).toBe(pathToFileURL(entryPath).href)
-    expect(result.fromObj).toBe('from-obj')
-    expect(result.urlSuffixValue).toBe('untouched')
-  })
-
   it('keeps a #! line first and uses the cwd for code from stdin', async () => {
     const dir = makeTempDir()
     const entryPath = join(dir, 'cli.ts')

@@ -5,7 +5,7 @@ import type { Loader, Plugin } from 'esbuild'
 
 export const withImportMeta = (code: string, file = join(process.cwd(), '__stdin__.tsx')) => {
   const end = code.startsWith('#!') ? code.indexOf('\n') + 1 : 0
-  const vars = `var __hono_dirname = ${JSON.stringify(dirname(file))}, __hono_filename = ${JSON.stringify(file)}, __hono_url = ${JSON.stringify(pathToFileURL(file).href)};\n`
+  const vars = `var __hono_dirname = ${JSON.stringify(dirname(file))}, __hono_filename = ${JSON.stringify(file)}, __hono_url = ${JSON.stringify(pathToFileURL(file).href)}; `
   return code.slice(0, end) + vars + code.slice(end)
 }
 
