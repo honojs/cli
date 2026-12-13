@@ -1158,6 +1158,47 @@ describe('requestCommand', () => {
       })
     })
 
+    it.each<{ status: number; runtime: 'bun' | 'deno'; headers: Record<string, string> }>([
+      { status: 204, runtime: 'bun', headers: {} },
+      { status: 205, runtime: 'bun', headers: {} },
+      { status: 304, runtime: 'bun', headers: { etag: '"v1"' } },
+      { status: 204, runtime: 'deno', headers: {} },
+    ])(
+      'should handle null-body status $status on --runtime $runtime',
+      async ({ status, runtime, headers }) => {
+        const { runInRuntime } = await getMocks()
+        mockModules.existsSync.mockReturnValue(true)
+        mockModules.realpathSync.mockReturnValue('test-app.js')
+        mockModules.resolve.mockImplementation((cwd: string, p: string) => `${cwd}/${p}`)
+        runInRuntime.mockResolvedValue({
+          status,
+          headers,
+          bodyBase64: '',
+        })
+
+        await program.parseAsync([
+          'node',
+          'test',
+          'request',
+          '/empty',
+          '--runtime',
+          runtime,
+          'test-app.js',
+        ])
+
+        const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+        expect(parsed).toEqual({
+          ok: true,
+          data: {
+            status,
+            headers,
+            body: '',
+            runtime,
+          },
+        })
+      }
+    )
+
     it('should reject an unknown runtime', async () => {
       await program.parseAsync(['node', 'test', 'request', '/', '--runtime', 'php', 'test-app.js'])
 

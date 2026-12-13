@@ -17,6 +17,8 @@ import type { Runtime } from './runtime.js'
 import { RUNTIMES, runInRuntime } from './runtime.js'
 import { withTracer } from './trace.js'
 
+const NULL_BODY_STATUSES = new Set([204, 205, 304])
+
 const help: CommandHelp = {
   output:
     '{ "status": 200, "headers": { "content-type": "application/json" }, "body": { "message": "Hello" } }',
@@ -216,7 +218,7 @@ export function requestCommand(program: Command) {
               status: runnerResponse.status,
               headers: runnerResponse.headers,
               body: new TextDecoder().decode(bytes),
-              response: new Response(bytes, {
+              response: new Response(NULL_BODY_STATUSES.has(runnerResponse.status) ? null : bytes, {
                 status: runnerResponse.status,
                 headers: runnerResponse.headers,
               }),
