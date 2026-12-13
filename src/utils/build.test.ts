@@ -12,6 +12,7 @@ vi.mock('node:url', () => ({
   pathToFileURL: vi.fn(),
 }))
 
+import { pathToFileURL } from 'node:url'
 import { buildAndImportApp, CJS_REQUIRE_BANNER } from './build.js'
 
 describe('buildAndImportApp', () => {
@@ -96,6 +97,10 @@ describe('buildAndImportApp', () => {
           name: 'no-listen',
           setup: expect.any(Function),
         },
+        {
+          name: 'import-meta',
+          setup: expect.any(Function),
+        },
       ],
     })
     expect(result).toBe(mockApp)
@@ -136,6 +141,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'no-listen',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'import-meta',
           setup: expect.any(Function),
         },
       ],
@@ -180,6 +189,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'no-listen',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'import-meta',
           setup: expect.any(Function),
         },
       ],
@@ -359,6 +372,10 @@ describe('buildAndImportApp', () => {
           name: 'no-listen',
           setup: expect.any(Function),
         },
+        {
+          name: 'import-meta',
+          setup: expect.any(Function),
+        },
       ],
     })
   })
@@ -370,6 +387,7 @@ describe('buildAndImportApp', () => {
 
     setupBundledCode(bundledCode)
     Object.assign(globalThis, { __honoTestApp: mockApp })
+    vi.mocked(pathToFileURL).mockReturnValueOnce(new URL('file:///stdin'))
 
     const buildIterator = buildAndImportApp({ code: 'export default app' })
     const result = (await buildIterator.next()).value
@@ -377,7 +395,7 @@ describe('buildAndImportApp', () => {
     expect(mockEsbuild).toHaveBeenCalledWith(
       expect.objectContaining({
         stdin: {
-          contents: 'export default app',
+          contents: expect.stringMatching(/^var __hono_dirname = .*; export default app$/),
           resolveDir: process.cwd(),
           loader: 'tsx',
           sourcefile: '__stdin__.tsx',

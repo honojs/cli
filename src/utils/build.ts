@@ -5,6 +5,7 @@ import * as esbuild from 'esbuild'
 import type { Plugin } from 'esbuild'
 import type { Hono } from 'hono'
 import { appLogsToStderr, logsToStderr } from './app-logs.js'
+import { importMeta, withImportMeta } from './import-meta.js'
 import { noListen } from './no-listen.js'
 import { CliError } from './output.js'
 
@@ -42,7 +43,7 @@ const entryConfigOf = (entry: AppEntry) =>
     ? { entryPoints: [entry] }
     : {
         stdin: {
-          contents: entry.code,
+          contents: withImportMeta(entry.code),
           resolveDir: process.cwd(),
           loader: 'tsx' as const,
           sourcefile: '__stdin__.tsx',
@@ -140,6 +141,7 @@ export async function* buildAndImportApp(
         },
       },
       noListen,
+      importMeta,
       ...(options.plugins || []),
     ],
   })

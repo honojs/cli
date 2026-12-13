@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as esbuild from 'esbuild'
 import { CJS_REQUIRE_BANNER } from '../../utils/build.js'
 import type { AppEntry } from '../../utils/build.js'
+import { importMeta, withImportMeta } from '../../utils/import-meta.js'
 import { noListen } from '../../utils/no-listen.js'
 import { CliError } from '../../utils/output.js'
 import { parseRunnerOutput } from '../request/runtime.js'
@@ -95,7 +96,7 @@ export const buildBenchBundle = async (
   source: HonoSource,
   body: string
 ): Promise<string> => {
-  const plugins: esbuild.Plugin[] = [noListen]
+  const plugins: esbuild.Plugin[] = [noListen, importMeta]
   if (typeof entry !== 'string') {
     plugins.push({
       name: 'virtual-app',
@@ -105,7 +106,7 @@ export const buildBenchBundle = async (
           namespace: 'virtual',
         }))
         build.onLoad({ filter: /^virtual:app$/, namespace: 'virtual' }, () => ({
-          contents: (entry as { code: string }).code,
+          contents: withImportMeta((entry as { code: string }).code),
           loader: 'tsx',
           resolveDir: process.cwd(),
         }))
