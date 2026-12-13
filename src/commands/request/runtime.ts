@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import * as esbuild from 'esbuild'
 import type { AppEntry } from '../../utils/build.js'
+import { importMeta, withImportMeta } from '../../utils/import-meta.js'
 import { noListen } from '../../utils/no-listen.js'
 import { CliError } from '../../utils/output.js'
 
@@ -57,7 +58,7 @@ const virtualAppPlugin = (code: string): esbuild.Plugin => ({
       namespace: 'virtual',
     }))
     build.onLoad({ filter: /^virtual:app$/, namespace: 'virtual' }, () => ({
-      contents: code,
+      contents: withImportMeta(code),
       loader: 'tsx',
       resolveDir: process.cwd(),
     }))
@@ -108,7 +109,7 @@ export const runInRuntime = async (
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       external: ['@hono/node-server', ...external],
-      plugins: [noListen, ...plugins],
+      plugins: [noListen, importMeta, ...plugins],
     })
   } catch (e) {
     throw new CliError('BUILD_FAILED', e instanceof Error ? e.message : String(e), {
