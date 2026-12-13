@@ -17,8 +17,7 @@ import type { Runtime } from './runtime.js'
 import { RUNTIMES, runInRuntime } from './runtime.js'
 import { withTracer } from './trace.js'
 
-// Fetch spec null-body statuses: Response() rejects any non-null body for these.
-const NULL_BODY_STATUSES = new Set([101, 204, 205, 304])
+const NULL_BODY_STATUSES = new Set([204, 205, 304])
 
 const help: CommandHelp = {
   output:
