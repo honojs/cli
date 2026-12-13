@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -12,7 +12,7 @@ describe('import.meta rewriting in bundled modules', () => {
   const tempDirs: string[] = []
 
   const makeTempDir = () => {
-    const dir = mkdtempSync(join(tmpdir(), 'cli-196-'))
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'cli-196-')))
     tempDirs.push(dir)
     return dir
   }
