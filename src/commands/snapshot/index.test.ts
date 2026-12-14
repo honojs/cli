@@ -17,6 +17,7 @@ vi.mock('../../utils/bindings.js', () => ({
 }))
 
 vi.mock('../../utils/workerd.js', () => ({
+  isWorkersProject: vi.fn(() => false),
   startWorkerd: vi.fn(),
   readWorkerdMain: vi.fn(),
   findWranglerConfig: vi.fn(),
@@ -77,11 +78,14 @@ describe('snapshotCommand', () => {
     expect(lines[0]).toEqual({ path: '/data', expect: { status: 200, body: { from: 'workerd' } } })
   })
 
-  it('should read the routes from the entry and send the requests to Vite', async () => {
+  it('should load the entry through Vite and send the requests to Vite', async () => {
     const vite = await import('../../utils/vite.js')
+    const build = await import('../../utils/build.js')
+    const app = new Hono()
+    app.get('/data', (c) => c.json({ from: 'app' }))
     const target = {
       request: vi.fn(async () => Response.json({ from: 'vite' })),
-      loadModule: vi.fn(),
+      loadModule: vi.fn(async () => ({ default: app })),
       onChange: vi.fn(),
       dispose: vi.fn(async () => {}),
     }
@@ -89,7 +93,28 @@ describe('snapshotCommand', () => {
 
     await program.parseAsync(['node', 'test', 'snapshot', '--runtime', 'vite'])
 
+    expect(target.loadModule).toHaveBeenCalledWith(expect.stringMatching(/src\/index\.ts$/))
+    expect(build.buildAndImportApp).not.toHaveBeenCalled()
     expect(target.dispose).toHaveBeenCalledTimes(1)
+    const lines = (consoleLogSpy.mock.calls[0][0] as string).split('\n').map((l) => JSON.parse(l))
+    expect(lines[0]).toEqual({ path: '/data', expect: { status: 200, body: { from: 'vite' } } })
+  })
+
+  it('should load a file argument through Vite with --runtime vite', async () => {
+    const vite = await import('../../utils/vite.js')
+    const app = new Hono()
+    app.get('/data', (c) => c.json({ from: 'app' }))
+    const target = {
+      request: vi.fn(async () => Response.json({ from: 'vite' })),
+      loadModule: vi.fn(async () => ({ default: app })),
+      onChange: vi.fn(),
+      dispose: vi.fn(async () => {}),
+    }
+    vi.mocked(vite.startVite).mockResolvedValue(target)
+
+    await program.parseAsync(['node', 'test', 'snapshot', 'src/app.ts', '--runtime', 'vite'])
+
+    expect(target.loadModule).toHaveBeenCalledWith(expect.stringMatching(/src\/app\.ts$/))
     const lines = (consoleLogSpy.mock.calls[0][0] as string).split('\n').map((l) => JSON.parse(l))
     expect(lines[0]).toEqual({ path: '/data', expect: { status: 200, body: { from: 'vite' } } })
   })

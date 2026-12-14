@@ -5,7 +5,7 @@ import type { CommandHelp } from '../../utils/help.js'
 import { renderCommandHelp } from '../../utils/help.js'
 import { getBuildIterator } from '../../utils/load-app.js'
 import { CliError, handleErrors, printResult } from '../../utils/output.js'
-import { resolveRuntime } from '../../utils/runtime-option.js'
+import { assertNoViteFile, resolveRuntime } from '../../utils/runtime-option.js'
 import { startVite } from '../../utils/vite.js'
 import { startWorkerd } from '../../utils/workerd.js'
 import type { BrowseAction } from './browser.js'
@@ -89,6 +89,9 @@ export function browseCommand(program: Command) {
           })
         }
         const runtime = resolveRuntime(options.runtime, file, options.bindings)
+        if (runtime === 'vite') {
+          assertNoViteFile(file)
+        }
         const happyDom = await loadHappyDom()
         const headers = parseHeaders(options.header)
 

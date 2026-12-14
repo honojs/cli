@@ -48,7 +48,7 @@ export interface ViteTarget extends RequestTarget {
 }
 
 export const VITE_NOTE =
-  '--runtime vite sends the requests through the Vite dev server of the project — for an app that a Vite plugin builds. The app comes from the Vite config, so pass no file argument (the default entry, src/index.ts, is accepted). It is the default in a project with cloudflare.config.ts and a Vite config, where c.env gets the bindings, and in a Vite project with no src/index.ts.'
+  '--runtime vite sends the requests through the Vite dev server of the project — for an app that a Vite plugin builds. The app comes from the Vite config, so pass no file argument (the default entry, src/index.ts, is accepted). request --trace is the exception: it loads the file (or src/index.ts) through Vite and runs the request in this process. It is the default in a project with cloudflare.config.ts and a Vite config, where c.env gets the bindings, and in a Vite project with no src/index.ts.'
 
 const VITE_CONFIGS = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map((ext) => `vite.config.${ext}`)
 

@@ -22,6 +22,10 @@ vi.mock('../../utils/vite.js', () => ({
   startVite: vi.fn(),
 }))
 
+vi.mock('../../utils/vite-app.js', () => ({
+  loadViteApp: vi.fn(),
+}))
+
 import { routesCommand } from './index.js'
 
 describe('routesCommand', () => {
@@ -105,6 +109,37 @@ describe('routesCommand', () => {
     expect(output.data.routes.map((r: { path: string }) => r.path)).toEqual(['/api/hello'])
     expect(target.dispose).toHaveBeenCalledTimes(1)
     expect(mockBuildAndImportApp).not.toHaveBeenCalled()
+  })
+
+  it('should read the routes from the app that Vite loads with --runtime vite', async () => {
+    const vite = await import('../../utils/vite.js')
+    const { loadViteApp } = await import('../../utils/vite-app.js')
+    const mockBuildAndImportApp = await getMockBuildAndImportApp()
+    const app = new Hono()
+    app.get('/dir', (c) => c.json({}))
+    vi.mocked(loadViteApp).mockResolvedValue(app)
+    const target = {
+      request: vi.fn(),
+      loadModule: vi.fn(),
+      onChange: vi.fn(),
+      dispose: vi.fn(async () => {}),
+    }
+    vi.mocked(vite.startVite).mockResolvedValue(target)
+
+    await program.parseAsync(['node', 'test', 'routes', 'src/app.ts', '--runtime', 'vite'])
+
+    expect(loadViteApp).toHaveBeenCalledWith(target, 'src/app.ts', [])
+    const output = JSON.parse(consoleLogSpy.mock.calls[0][0] as string)
+    expect(output.data.routes.map((r: { path: string }) => r.path)).toEqual(['/dir'])
+    expect(target.dispose).toHaveBeenCalledTimes(1)
+    expect(mockBuildAndImportApp).not.toHaveBeenCalled()
+  })
+
+  it('should reject a runtime other than node and vite', async () => {
+    await program.parseAsync(['node', 'test', 'routes', '--runtime', 'workerd'])
+    const output = JSON.parse(consoleLogSpy.mock.calls[0][0] as string)
+    expect(output.error.code).toBe('INVALID_OPTION')
+    expect(output.error.message).toBe('Unknown runtime: workerd')
   })
 
   it('should list routes as the JSON envelope', async () => {

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, it, expect } from 'vitest'
-import { defaultRuntime, resolveRuntime } from './runtime-option'
+import { assertNoViteFile, defaultRuntime, resolveRuntime } from './runtime-option'
 
 const projectWith = (...files: string[]) => {
   const dir = mkdtempSync(join(tmpdir(), 'hono-cli-runtime-'))
@@ -56,6 +56,16 @@ describe('defaultRuntime', () => {
   })
 })
 
+describe('assertNoViteFile', () => {
+  it('rejects a file argument other than the default entry', () => {
+    expect(() => assertNoViteFile('src/app.ts')).toThrowError(
+      /vite runs the app from your Vite config/
+    )
+    expect(() => assertNoViteFile('src/index.ts')).not.toThrow()
+    expect(() => assertNoViteFile(undefined)).not.toThrow()
+  })
+})
+
 describe('resolveRuntime', () => {
   it('accepts node, workerd, and vite', () => {
     expect(resolveRuntime('node', 'src/app.ts')).toBe('node')
@@ -63,11 +73,8 @@ describe('resolveRuntime', () => {
     expect(resolveRuntime('vite', undefined)).toBe('vite')
   })
 
-  it('rejects a file argument and --no-bindings with vite', () => {
-    expect(() => resolveRuntime('vite', 'src/app.ts')).toThrowError(
-      /vite runs the app from your Vite config/
-    )
-    expect(resolveRuntime('vite', 'src/index.ts')).toBe('vite')
+  it('takes a file argument with vite, and rejects --no-bindings', () => {
+    expect(resolveRuntime('vite', 'src/app.ts')).toBe('vite')
     expect(() => resolveRuntime('vite', undefined, false)).toThrowError(
       /--no-bindings applies to --runtime node only/
     )
