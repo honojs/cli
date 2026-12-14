@@ -90,6 +90,7 @@ Show all routes of your Hono app, like [`showRoutes()`](https://hono.dev/docs/he
 hono routes
 hono routes --verbose # include middleware
 hono routes --exclude /__void # hide routes under a prefix
+hono routes src/app.ts --runtime vite # load the app through Vite
 ```
 
 ### `request`
@@ -258,6 +259,21 @@ Working on this Hono app? Run `hono --help` first and follow it.
 ```
 
 `hono --help` starts with a short guide for agents: which command to use when, and a cheat sheet of `request`, `batch`, and `diff` lines that covers most work without reading each command's help.
+
+### Using Hono CLI with a Vite app
+
+By default, Hono CLI bundles your app with esbuild before it loads it. Bundling can break a dependency. One example is a CommonJS package that finds its own files with `__dirname`, as `google-gax` does for its `.proto` files. If your app runs in the Vite dev server (for example with `@hono/vite-dev-server`), add `--runtime vite`. Vite then loads the app the way the dev server does, and Node.js runs the dependencies without bundling them:
+
+```bash
+hono routes src/app.ts --runtime vite
+hono snapshot src/app.ts --runtime vite
+hono diff src/app.ts --runtime vite
+hono request /api/users src/app.ts --runtime vite --trace
+```
+
+- The file argument is the app file that Vite loads. Without it, Hono CLI uses `src/index.ts`.
+- `routes` reads the routes from the app that Vite loads. `--trace` runs the request on that app in this process. `snapshot` and `diff` read the routes from that app and send the requests through the Vite dev server.
+- `request` and `batch` without `--trace` send every request through the Vite dev server, so they take no file argument.
 
 ### Using Hono CLI with Void
 

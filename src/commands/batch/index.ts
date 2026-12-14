@@ -7,7 +7,7 @@ import type { CommandHelp } from '../../utils/help.js'
 import { renderCommandHelp } from '../../utils/help.js'
 import { getBuildIterator, readStdin } from '../../utils/load-app.js'
 import { CliError, handleErrors, printResult } from '../../utils/output.js'
-import { resolveRuntime } from '../../utils/runtime-option.js'
+import { assertNoViteFile, resolveRuntime } from '../../utils/runtime-option.js'
 import { startVite, VITE_NOTE } from '../../utils/vite.js'
 import { startWorkerd } from '../../utils/workerd.js'
 import type { BatchResult } from './batch.js'
@@ -87,6 +87,9 @@ export function batchCommand(program: Command) {
           )
         }
         const runtime = resolveRuntime(options.runtime, file, options.bindings)
+        if (runtime === 'vite') {
+          assertNoViteFile(file)
+        }
         const input = source === '-' ? await readStdin() : readBatchFile(source)
         const steps = parseBatch(input)
         const print = (result: BatchResult) => {

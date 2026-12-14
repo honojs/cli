@@ -40,6 +40,10 @@ vi.mock('../../utils/vite.js', () => ({
   VITE_NOTE: '',
 }))
 
+vi.mock('../../utils/vite-app.js', () => ({
+  loadViteApp: vi.fn(),
+}))
+
 import { requestCommand } from './index.js'
 
 vi.mock('../../utils/file.js', () => ({
@@ -1336,15 +1340,47 @@ describe('requestCommand', () => {
       vi.mocked(vite.hasViteConfig).mockReturnValue(false)
     })
 
-    it('should reject a file argument and --trace with vite', async () => {
+    it('should reject a file argument with vite without --trace', async () => {
       await program.parseAsync(['node', 'test', 'request', '/', 'src/app.ts', '--runtime', 'vite'])
-      await program.parseAsync(['node', 'test', 'request', '/', '--runtime', 'vite', '--trace'])
 
-      for (const call of consoleLogSpy.mock.calls) {
-        expect(JSON.parse(call[0]).error.code).toBe('INVALID_OPTION')
-      }
-      expect(consoleLogSpy).toHaveBeenCalledTimes(2)
+      expect(JSON.parse(consoleLogSpy.mock.calls[0][0]).error.code).toBe('INVALID_OPTION')
       process.exitCode = undefined
+    })
+
+    it('should trace the app that Vite loads with --runtime vite --trace', async () => {
+      const vite = await import('../../utils/vite.js')
+      const { loadViteApp } = await import('../../utils/vite-app.js')
+      const app = new Hono()
+      app.get('/dir', function getDir(c) {
+        return c.json({ dir: 'real' })
+      })
+      vi.mocked(loadViteApp).mockResolvedValue(app)
+      const target = {
+        request: vi.fn(),
+        loadModule: vi.fn(),
+        onChange: vi.fn(),
+        dispose: vi.fn(async () => {}),
+      }
+      vi.mocked(vite.startVite).mockResolvedValue(target)
+
+      await program.parseAsync([
+        'node',
+        'test',
+        'request',
+        '/dir',
+        'src/app.ts',
+        '--runtime',
+        'vite',
+        '--trace',
+      ])
+
+      expect(loadViteApp).toHaveBeenCalledWith(target, 'src/app.ts', [])
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.data.body).toEqual({ dir: 'real' })
+      expect(parsed.data.matchedRoutes).toEqual([
+        { method: 'GET', path: '/dir', name: 'getDir', isMiddleware: false, responded: true },
+      ])
+      expect(target.dispose).toHaveBeenCalledTimes(1)
     })
 
     it('should reject a file argument with workerd', async () => {

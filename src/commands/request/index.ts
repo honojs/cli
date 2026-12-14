@@ -9,6 +9,7 @@ import { getBuildIterator, resolveData, resolveEntry } from '../../utils/load-ap
 import { CliError, handleErrors, printResult } from '../../utils/output.js'
 import { assertNoViteFile, defaultRuntime } from '../../utils/runtime-option.js'
 import type { RequestTarget } from '../../utils/target.js'
+import { loadViteApp } from '../../utils/vite-app.js'
 import { startVite, VITE_NOTE } from '../../utils/vite.js'
 import type { ViteTarget } from '../../utils/vite.js'
 import { runOnWorkerd } from '../../utils/workerd.js'
@@ -38,7 +39,7 @@ const help: CommandHelp = {
     '-d @file reads the body from a file, -d @- reads it from stdin.',
     'In a project with a wrangler config, c.env carries the real local bindings (KV, D1, R2, vars) automatically, while the app runs on Node.js. Skip it with --no-bindings.',
     '--runtime runs the app on bun, deno, or workerd instead of Node.js. bun and deno must be installed. workerd runs the whole app inside workerd with the wrangler config — heavier than the automatic bindings, but the full runtime.',
-    '--trace adds matchedRoutes to the output: which middleware and handler matched, and which one responded. Use it to debug an unexpected response. A 404 result includes a suggestion to run it.',
+    '--trace adds matchedRoutes to the output: which middleware and handler matched, and which one responded. Use it to debug an unexpected response. A 404 result includes a suggestion to run it. With --runtime vite, it loads the app file (src/index.ts, or the file argument) through Vite and runs the request on it in this process.',
     VITE_NOTE,
     'A JSON response body is embedded as an object. A binary body becomes null with "binary": true — save it with -o.',
     'For several requests, or a flow that keeps state, use hono batch. To capture the current behavior of the app, use hono snapshot.',
@@ -121,13 +122,13 @@ export function requestCommand(program: Command) {
               suggestions: ['Use one of: node, bun, deno, workerd, vite'],
             })
           }
-          // --trace needs the app on Node.js
+          // --trace needs the app in this process: on Node.js, or loaded through Vite
           const runtime = (options.runtime ??
             (options.trace ? 'node' : defaultRuntime(file, options.bindings))) as Runtime
           options.runtime = runtime
-          if (runtime !== 'node' && options.trace) {
+          if (runtime !== 'node' && runtime !== 'vite' && options.trace) {
             throw new CliError('INVALID_OPTION', `Cannot use --trace with --runtime ${runtime}`, {
-              suggestions: ['Drop --trace, or use --runtime node'],
+              suggestions: ['Drop --trace, or use --runtime node or vite'],
             })
           }
           if (runtime !== 'node' && runtime !== 'vite' && options.watch) {
@@ -189,10 +190,22 @@ export function requestCommand(program: Command) {
           }
 
           if (runtime === 'vite') {
-            assertNoViteFile(file)
+            if (!options.trace) {
+              assertNoViteFile(file)
+            }
             const target = await startVite()
             try {
               const send = async () => {
+                if (options.trace) {
+                  // Load the app on every send, so a watch run traces the new code
+                  const traced = withTracer(await loadViteApp(target, file, external))
+                  const result = await executeRequest(traced.app, path, options)
+                  await printResponse(result, path, options, doSaveFile, {
+                    runtime,
+                    matchedRoutes: traced.getTrace(),
+                  })
+                  return
+                }
                 const result = await executeRequest(target, path, options)
                 await printResponse(result, path, options, doSaveFile, { runtime })
               }

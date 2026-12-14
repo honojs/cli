@@ -172,6 +172,21 @@ describe('batchCommand', () => {
     expect(output.error.code).toBe('INVALID_OPTION')
   })
 
+  it('should reject a file argument with --runtime vite', async () => {
+    await program.parseAsync([
+      'node',
+      'test',
+      'batch',
+      'steps.jsonl',
+      'test-app.js',
+      '--runtime',
+      'vite',
+    ])
+    const output = JSON.parse(consoleLogSpy.mock.calls[0][0] as string)
+    expect(output.error.code).toBe('INVALID_OPTION')
+    expect(output.error.message).toBe('vite runs the app from your Vite config')
+  })
+
   it('should reject --no-bindings with --runtime workerd', async () => {
     await program.parseAsync([
       'node',

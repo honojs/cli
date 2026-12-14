@@ -45,10 +45,10 @@ export const assertNoViteFile = (file: string | undefined) => {
 /**
  * `--runtime` for the commands that run many requests: `node`,
  * `workerd`, or `vite`. Without it, see `defaultRuntime`. workerd
- * starts the app from the wrangler config and vite from the Vite
- * config, so a file
- * argument is an error there, and so is `--no-bindings`: the proxy is
- * a Node.js thing.
+ * starts the app from the wrangler config, so a file argument is an
+ * error there, and so is `--no-bindings`: the proxy is a Node.js thing.
+ * A command whose requests go to the Vite dev server rejects a file
+ * with `assertNoViteFile`.
  */
 export const resolveRuntime = (
   runtime: string | undefined,
@@ -68,9 +68,6 @@ export const resolveRuntime = (
     throw new CliError('INVALID_OPTION', 'workerd runs the app from your wrangler config', {
       suggestions: ['Drop the file argument. The entry is `main` in the wrangler config'],
     })
-  }
-  if (runtime === 'vite') {
-    assertNoViteFile(file)
   }
   if (runtime !== 'node' && !bindings) {
     throw new CliError('INVALID_OPTION', '--no-bindings applies to --runtime node only', {

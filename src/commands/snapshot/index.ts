@@ -3,10 +3,11 @@ import { maybeLoadBindings } from '../../utils/bindings.js'
 import { stubCloudflareModules } from '../../utils/cloudflare-stub.js'
 import type { CommandHelp } from '../../utils/help.js'
 import { renderCommandHelp } from '../../utils/help.js'
-import { getBuildIterator, hasDefaultEntry } from '../../utils/load-app.js'
+import { getBuildIterator } from '../../utils/load-app.js'
 import { handleErrors } from '../../utils/output.js'
 import { resolveRuntime } from '../../utils/runtime-option.js'
-import { isVoidProject, loadVoidApp, startVite } from '../../utils/vite.js'
+import { loadViteApp } from '../../utils/vite-app.js'
+import { startVite } from '../../utils/vite.js'
 import { readWorkerdMain, startWorkerd } from '../../utils/workerd.js'
 import { snapshotLines } from './snapshot.js'
 
@@ -24,7 +25,7 @@ const help: CommandHelp = {
     'Unlike routes, this command sends real requests to the app — middleware runs.',
     'In a project with a wrangler config, c.env carries the real local bindings automatically. Skip it with --no-bindings.',
     '--runtime workerd sends the requests to the app running inside workerd. The routes are read from main in the wrangler config, so pass no file argument.',
-    '--runtime vite reads the routes from src/index.ts and sends the requests through the Vite dev server. In a project with cloudflare.config.ts and a Vite config, it is the default, and c.env has the bindings.',
+    '--runtime vite loads the app (src/index.ts, or the file argument) through Vite, reads the routes from it, and sends the requests through the Vite dev server. Its dependencies run on Node.js as they are, not bundled, so a CommonJS package that uses __dirname works. In a project with cloudflare.config.ts and a Vite config, it is the default, and c.env has the bindings.',
   ],
 }
 
@@ -57,24 +58,13 @@ export function snapshotCommand(program: Command) {
         const external = options.external || []
         const runtime = resolveRuntime(options.runtime, file, options.bindings)
         if (runtime === 'vite') {
-          // The routes come from the default entry in-process; the requests go to Vite.
+          // The routes come from the app that Vite loads; the requests go to Vite.
           const target = await startVite()
           try {
-            if (file === undefined && !hasDefaultEntry() && isVoidProject()) {
-              // Void builds the app from file-based routes; there is no entry file
-              const app = await loadVoidApp(target)
-              console.log(
-                (await snapshotLines(app, options.statusOnly, undefined, target)).join('\n')
-              )
-              return
-            }
-            for await (const app of getBuildIterator(file, false, external, [
-              stubCloudflareModules,
-            ])) {
-              console.log(
-                (await snapshotLines(app, options.statusOnly, undefined, target)).join('\n')
-              )
-            }
+            const app = await loadViteApp(target, file, external)
+            console.log(
+              (await snapshotLines(app, options.statusOnly, undefined, target)).join('\n')
+            )
           } finally {
             await target.dispose().catch(() => {})
           }
