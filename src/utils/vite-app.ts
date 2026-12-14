@@ -2,17 +2,17 @@ import type { Hono } from 'hono'
 import { stubCloudflareModules } from './cloudflare-stub.js'
 import { getBuildIterator, hasDefaultEntry, resolveEntry } from './load-app.js'
 import { CliError } from './output.js'
-import { isCfViteProject } from './runtime-option.js'
 import type { ViteTarget } from './vite.js'
 import { isVoidProject, loadVoidApp } from './vite.js'
+import { isWorkersProject } from './workerd.js'
 
 /**
  * The Hono app for `--runtime vite`, loaded the way the Vite dev server
  * loads it: Vite transforms the app code and Node.js runs the
  * dependencies as they are, so a CommonJS package that uses __dirname
  * works. A Void project has no entry file; its app comes from Void's
- * virtual module. A cf project reads the bundled entry with cloudflare:*
- * stubbed, because those modules exist only in workerd.
+ * virtual module. A Workers project reads the bundled entry with
+ * cloudflare:* stubbed, because those modules exist only in workerd.
  */
 export const loadViteApp = async (
   target: ViteTarget,
@@ -22,7 +22,7 @@ export const loadViteApp = async (
   if (file === undefined && !hasDefaultEntry() && isVoidProject()) {
     return loadVoidApp(target)
   }
-  if (isCfViteProject()) {
+  if (isWorkersProject()) {
     const { value } = await getBuildIterator(file, false, external, [stubCloudflareModules]).next()
     return value as Hono
   }

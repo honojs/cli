@@ -67,6 +67,33 @@ describe('loadViteApp', () => {
     }
   })
 
+  it('should keep bundling with cloudflare:* stubbed in a project with a wrangler config', async () => {
+    const dir = createProject()
+    dirs.push(dir)
+    writeFileSync(join(dir, 'wrangler.jsonc'), '{ "main": "app.ts" }\n')
+    writeFileSync(
+      join(dir, 'app.ts'),
+      [
+        "import { Hono } from 'hono'",
+        "import { env } from 'cloudflare:workers'",
+        'const app = new Hono()',
+        "app.get('/env', (c) => c.json({ hasEnv: env !== undefined }))",
+        'export default app',
+        '',
+      ].join('\n')
+    )
+    vi.spyOn(process, 'cwd').mockReturnValue(dir)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const target = await startVite()
+    try {
+      const app = await loadViteApp(target, 'app.ts')
+      expect(app.routes.map((r) => `${r.method} ${r.path}`)).toEqual(['GET /env'])
+    } finally {
+      await target.dispose()
+    }
+  })
+
   it('should reject a file that does not export a Hono app', async () => {
     const dir = createProject()
     dirs.push(dir)

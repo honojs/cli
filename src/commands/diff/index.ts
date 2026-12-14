@@ -3,6 +3,7 @@ import type { Command } from 'commander'
 import type { CommandHelp } from '../../utils/help.js'
 import { renderCommandHelp } from '../../utils/help.js'
 import { CliError, handleErrors, printResult } from '../../utils/output.js'
+import { resolveRuntime } from '../../utils/runtime-option.js'
 import { compareSnapshots, hideWorktree, parseLines } from './compare.js'
 import { addWorktree, commitWorkingTree, resolveBase } from './worktree.js'
 
@@ -71,6 +72,8 @@ export function diffCommand(program: Command) {
     .option('--runtime <runtime>', 'runtime to execute the app (node | workerd | vite)')
     .action(
       handleErrors(async (file: string | undefined, options: DiffOptions) => {
+        // Reject bad options here, not in each snapshot after the worktrees exist
+        resolveRuntime(options.runtime, file)
         const cwd = process.cwd()
         const base = resolveBase(cwd, options.base)
         const current = commitWorkingTree(cwd)

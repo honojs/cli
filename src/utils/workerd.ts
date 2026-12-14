@@ -56,6 +56,10 @@ export const CLOUDFLARE_CONFIG = 'cloudflare.config.ts'
 
 export const hasCloudflareConfig = (): boolean => existsSync(join(process.cwd(), CLOUDFLARE_CONFIG))
 
+/** A Cloudflare Workers project: its code may import cloudflare:*, which exists only in workerd */
+export const isWorkersProject = (): boolean =>
+  hasCloudflareConfig() || findWranglerConfig() !== undefined
+
 const requireWranglerConfig = (): string => {
   const config = findWranglerConfig()
   if (config) {

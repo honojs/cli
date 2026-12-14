@@ -26,6 +26,8 @@ vi.mock('../../utils/load-app.js', () => ({
   getBuildIterator: vi.fn(async function* () {
     yield new Hono()
   }),
+  hasDefaultEntry: vi.fn(() => true),
+  isDefaultEntry: vi.fn(() => false),
 }))
 
 import type * as BrowserModule from './browser.js'
@@ -60,6 +62,14 @@ describe('browseCommand', () => {
       { type: 'fill', target: 'input[name=q]', value: 'x=1' },
       { type: 'click', target: '#b' },
     ])
+  })
+
+  it('rejects a file argument with --runtime vite', async () => {
+    const output = await run('/', 'app.ts', '--runtime', 'vite')
+    expect(output.error).toMatchObject({
+      code: 'INVALID_OPTION',
+      message: 'vite runs the app from your Vite config',
+    })
   })
 
   it('fails with HAPPY_DOM_NOT_FOUND when the project does not have happy-dom', async () => {

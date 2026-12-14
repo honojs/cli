@@ -12,7 +12,7 @@ import type { RequestTarget } from '../../utils/target.js'
 import { loadViteApp } from '../../utils/vite-app.js'
 import { startVite, VITE_NOTE } from '../../utils/vite.js'
 import type { ViteTarget } from '../../utils/vite.js'
-import { runOnWorkerd } from '../../utils/workerd.js'
+import { isWorkersProject, runOnWorkerd } from '../../utils/workerd.js'
 import { resolvePositionals } from './positionals.js'
 import type { Runtime } from './runtime.js'
 import { RUNTIMES, runInRuntime } from './runtime.js'
@@ -130,6 +130,14 @@ export function requestCommand(program: Command) {
             throw new CliError('INVALID_OPTION', `Cannot use --trace with --runtime ${runtime}`, {
               suggestions: ['Drop --trace, or use --runtime node or vite'],
             })
+          }
+          // In Vite, a Workers app would run with cloudflare:* stubbed and no bindings
+          if (runtime === 'vite' && options.trace && isWorkersProject()) {
+            throw new CliError(
+              'INVALID_OPTION',
+              'Cannot use --trace with --runtime vite in a Cloudflare Workers project',
+              { suggestions: ['Drop --trace, or use --runtime node'] }
+            )
           }
           if (runtime !== 'node' && runtime !== 'vite' && options.watch) {
             throw new CliError('INVALID_OPTION', `Cannot use --watch with --runtime ${runtime}`, {

@@ -29,6 +29,7 @@ vi.mock('./runtime.js', async (importOriginal) => {
 })
 
 vi.mock('../../utils/workerd.js', () => ({
+  isWorkersProject: vi.fn(() => false),
   runOnWorkerd: vi.fn(),
   findWranglerConfig: vi.fn(),
   hasCloudflareConfig: vi.fn(() => false),
@@ -1344,6 +1345,29 @@ describe('requestCommand', () => {
       await program.parseAsync(['node', 'test', 'request', '/', 'src/app.ts', '--runtime', 'vite'])
 
       expect(JSON.parse(consoleLogSpy.mock.calls[0][0]).error.code).toBe('INVALID_OPTION')
+      process.exitCode = undefined
+    })
+
+    it('should reject --trace with --runtime vite in a Workers project', async () => {
+      const workerd = await import('../../utils/workerd.js')
+      vi.mocked(workerd.isWorkersProject).mockReturnValue(true)
+      try {
+        await program.parseAsync([
+          'node',
+          'test',
+          'request',
+          '/',
+          'src/app.ts',
+          '--runtime',
+          'vite',
+          '--trace',
+        ])
+      } finally {
+        vi.mocked(workerd.isWorkersProject).mockReturnValue(false)
+      }
+
+      const parsed = JSON.parse(consoleLogSpy.mock.calls[0][0])
+      expect(parsed.error.code).toBe('INVALID_OPTION')
       process.exitCode = undefined
     })
 

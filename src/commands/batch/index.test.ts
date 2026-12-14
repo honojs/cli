@@ -21,6 +21,7 @@ vi.mock('../../utils/bindings.js', () => ({
 }))
 
 vi.mock('../../utils/workerd.js', () => ({
+  isWorkersProject: vi.fn(() => false),
   startWorkerd: vi.fn(),
   findWranglerConfig: vi.fn(),
   hasCloudflareConfig: vi.fn(() => false),

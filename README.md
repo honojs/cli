@@ -274,6 +274,10 @@ hono request /api/users src/app.ts --runtime vite --trace
 - The file argument is the app file that Vite loads. Without it, Hono CLI uses `src/index.ts`.
 - `routes` reads the routes from the app that Vite loads. `--trace` runs the request on that app in this process. `snapshot` and `diff` read the routes from that app and send the requests through the Vite dev server.
 - `request` and `batch` without `--trace` send every request through the Vite dev server, so they take no file argument.
+- Pass the same file that your Vite dev server serves. Otherwise `snapshot` and `diff` list the routes of one app and send the requests to another.
+- `--trace` does not go through the dev server, so values that a Vite plugin adds to each request, such as `c.env` from `@hono/vite-dev-server`, are not set.
+- `-e` has no effect here. Vite decides which dependencies it loads without bundling.
+- In a Cloudflare Workers project (a wrangler config or `cloudflare.config.ts`), the routes still come from the bundled app with `cloudflare:*` stubbed, and `--trace` with `--runtime vite` is rejected.
 
 ### Using Hono CLI with Void
 
