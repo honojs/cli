@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import * as esbuild from 'esbuild'
 import type { AppEntry } from '../../utils/build.js'
 import { importMeta, withImportMeta } from '../../utils/import-meta.js'
+import { jsonImportAttributes } from '../../utils/json-import-attributes.js'
 import { noListen } from '../../utils/no-listen.js'
 import { CliError } from '../../utils/output.js'
 
@@ -109,7 +110,7 @@ export const runInRuntime = async (
       jsx: 'automatic',
       jsxImportSource: 'hono/jsx',
       external: ['@hono/node-server', ...external],
-      plugins: [noListen, importMeta, ...plugins],
+      plugins: [noListen, importMeta, jsonImportAttributes, ...plugins],
     })
   } catch (e) {
     throw new CliError('BUILD_FAILED', e instanceof Error ? e.message : String(e), {

@@ -101,6 +101,10 @@ describe('buildAndImportApp', () => {
           name: 'import-meta',
           setup: expect.any(Function),
         },
+        {
+          name: 'json-import-attributes',
+          setup: expect.any(Function),
+        },
       ],
     })
     expect(result).toBe(mockApp)
@@ -145,6 +149,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'import-meta',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'json-import-attributes',
           setup: expect.any(Function),
         },
       ],
@@ -193,6 +201,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'import-meta',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'json-import-attributes',
           setup: expect.any(Function),
         },
       ],
@@ -374,6 +386,10 @@ describe('buildAndImportApp', () => {
         },
         {
           name: 'import-meta',
+          setup: expect.any(Function),
+        },
+        {
+          name: 'json-import-attributes',
           setup: expect.any(Function),
         },
       ],

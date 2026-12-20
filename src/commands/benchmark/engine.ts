@@ -4,6 +4,7 @@ import * as esbuild from 'esbuild'
 import { CJS_REQUIRE_BANNER } from '../../utils/build.js'
 import type { AppEntry } from '../../utils/build.js'
 import { importMeta, withImportMeta } from '../../utils/import-meta.js'
+import { jsonImportAttributes } from '../../utils/json-import-attributes.js'
 import { noListen } from '../../utils/no-listen.js'
 import { CliError } from '../../utils/output.js'
 import { parseRunnerOutput } from '../request/runtime.js'
@@ -96,7 +97,7 @@ export const buildBenchBundle = async (
   source: HonoSource,
   body: string
 ): Promise<string> => {
-  const plugins: esbuild.Plugin[] = [noListen, importMeta]
+  const plugins: esbuild.Plugin[] = [noListen, importMeta, jsonImportAttributes]
   if (typeof entry !== 'string') {
     plugins.push({
       name: 'virtual-app',
